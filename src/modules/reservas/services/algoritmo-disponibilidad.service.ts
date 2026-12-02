@@ -29,6 +29,9 @@ export interface ResultadoValidacionDisponibilidad {
   };
 }
 
+import { Optional } from '@nestjs/common';
+import { Computadora } from '../../infraestructura/entities/computadora.entity';
+
 @Injectable()
 export class AlgoritmoDisponibilidadService {
   constructor(
@@ -36,6 +39,9 @@ export class AlgoritmoDisponibilidadService {
     private readonly reservaRepository: Repository<ReservaSala>,
     @InjectRepository(LaboratorioSala)
     private readonly salaRepository: Repository<LaboratorioSala>,
+    @Optional()
+    @InjectRepository(Computadora)
+    private readonly computadoraRepository?: Repository<Computadora>,
   ) {}
 
   /**
@@ -72,15 +78,29 @@ export class AlgoritmoDisponibilidadService {
       );
     }
 
-    // 2. Validar capacidad de la sala si se especifica y aplica validación individual
-    if (
-      validarCapacidad &&
-      cant_estimada_alumnos &&
-      cant_estimada_alumnos > sala.cant_estudiantes
-    ) {
-      throw new BadRequestException(
-        `La cantidad estimada (${cant_estimada_alumnos} alumnos) excede la capacidad de la sala ${sala.codigo_sala} (${sala.cant_estudiantes} puestos)`,
-      );
+    // 2. Validar capacidad operativa real (excluyendo puestos en mantenimiento) si aplica validación individual
+    if (validarCapacidad && cant_estimada_alumnos) {
+      let capacidadOperativa = sala.cant_estudiantes;
+      if (this.computadoraRepository) {
+        const enMantenimiento = await this.computadoraRepository.count({
+          where: {
+            id_sala,
+            activo: true,
+            maquina_docente: false,
+            estado_actual: 'EN_MANTENIMIENTO',
+          },
+        });
+        capacidadOperativa = Math.max(
+          0,
+          sala.cant_estudiantes - enMantenimiento,
+        );
+      }
+
+      if (cant_estimada_alumnos > capacidadOperativa) {
+        throw new BadRequestException(
+          `La cantidad estimada (${cant_estimada_alumnos} alumnos) excede los puestos operativos disponibles de la sala ${sala.codigo_sala} (${capacidadOperativa} disponibles)`,
+        );
+      }
     }
 
     // 3. Validar coherencia temporal y duración mínima (45 min)

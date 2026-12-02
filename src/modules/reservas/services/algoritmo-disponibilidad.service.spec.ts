@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { AlgoritmoDisponibilidadService } from './algoritmo-disponibilidad.service';
 import { ReservaSala, EstadoReserva } from '../entities/reserva-sala.entity';
 import { LaboratorioSala } from '../../infraestructura/entities/laboratorio-sala.entity';
+import { Computadora } from '../../infraestructura/entities/computadora.entity';
 import { BadRequestException } from '@nestjs/common';
 
 describe('AlgoritmoDisponibilidadService', () => {
@@ -24,6 +25,10 @@ describe('AlgoritmoDisponibilidadService', () => {
     createQueryBuilder: jest.fn(),
   };
 
+  const mockComputadoraRepo = {
+    count: jest.fn().mockResolvedValue(0),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -36,6 +41,10 @@ describe('AlgoritmoDisponibilidadService', () => {
           provide: getRepositoryToken(LaboratorioSala),
           useValue: mockSalaRepo,
         },
+        {
+          provide: getRepositoryToken(Computadora),
+          useValue: mockComputadoraRepo,
+        },
       ],
     }).compile();
 
@@ -43,6 +52,7 @@ describe('AlgoritmoDisponibilidadService', () => {
       AlgoritmoDisponibilidadService,
     );
     jest.clearAllMocks();
+    mockComputadoraRepo.count.mockResolvedValue(0);
   });
 
   it('debe estar definido', () => {
@@ -128,5 +138,14 @@ describe('AlgoritmoDisponibilidadService', () => {
     expect(resultado.disponible).toBe(false);
     expect(resultado.mensaje).toContain('Conflicto horario');
     expect(resultado.reservaConflicto).toBeDefined();
+  });
+
+  it('debe descontar puestos EN_MANTENIMIENTO de la capacidad operativa al validar disponibilidad', async () => {
+    mockSalaRepo.findOne.mockResolvedValue(mockSala); // 30 puestos nominales
+    mockComputadoraRepo.count.mockResolvedValue(10); // 10 en mantenimiento -> 20 operativos
+
+    await expect(
+      service.validarDisponibilidad(1, '2029-10-25', '08:00', '10:00', 25),
+    ).rejects.toThrow(BadRequestException);
   });
 });

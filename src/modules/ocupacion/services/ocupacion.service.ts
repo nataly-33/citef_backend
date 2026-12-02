@@ -149,18 +149,24 @@ export class OcupacionService {
       (p) => p.estado_actual === 'EN_MANTENIMIENTO',
     ).length;
 
+    // Solo contar puestos operativos (excluyendo equipos en mantenimiento) para calcular ocupación y saturación
+    const puestosOperativos = totalPuestos - mantenimiento;
+    const puestosEnUso = ocupadas + enClase;
     const porcentajeOcupacion =
-      totalPuestos > 0
-        ? Math.round(((ocupadas + enClase) / totalPuestos) * 100)
+      puestosOperativos > 0
+        ? Math.min(100, Math.round((puestosEnUso / puestosOperativos) * 100))
         : 0;
-    const saturada = porcentajeOcupacion >= 90;
+    const saturada =
+      puestosOperativos > 0 &&
+      ocupadas > 0 &&
+      Math.round((ocupadas / puestosOperativos) * 100) >= 90;
 
     const colaPendiente = await this.colaRepo.count({
       where: { id_sala: idSala, estado_cola: 'EN_ESPERA' },
     });
 
     const wqEstimado = this.colasEsperaService.calcularTiempoEsperaEstimado(
-      totalPuestos,
+      puestosOperativos > 0 ? puestosOperativos : totalPuestos,
       colaPendiente,
     );
 

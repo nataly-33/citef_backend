@@ -181,6 +181,104 @@ describe('OcupacionService (CU12, CU13, CU14: Ocupación en Tiempo Real)', () =>
       expect(res.kpis.ocupadas).toBe(1);
       expect(res.kpis.porcentaje_ocupacion).toBe(50);
     });
+
+    it('debe excluir máquinas EN_MANTENIMIENTO del pool operativo y no marcar saturación falsa en clase o mantenimiento', async () => {
+      mockSalaRepo.findOne.mockResolvedValue({
+        id_sala: 1,
+        codigo_sala: 'LAB-01',
+        nombre: 'Laboratorio de Finanzas',
+        filas_cuadricula: 6,
+        columnas_cuadricula: 8,
+      });
+
+      mockComputadoraRepo.find.mockResolvedValue([
+        {
+          id_computadora: 1,
+          codigo_equipo: 'L1-PC01',
+          estado_actual: 'DISPONIBLE',
+          maquina_docente: false,
+          horas_uso_acumuladas: 10,
+          perifericos: [],
+        },
+        {
+          id_computadora: 2,
+          codigo_equipo: 'L1-PC02',
+          estado_actual: 'OCUPADA',
+          maquina_docente: false,
+          horas_uso_acumuladas: 20,
+          perifericos: [],
+        },
+        {
+          id_computadora: 3,
+          codigo_equipo: 'L1-PC03',
+          estado_actual: 'EN_MANTENIMIENTO',
+          maquina_docente: false,
+          horas_uso_acumuladas: 30,
+          perifericos: [],
+        },
+        {
+          id_computadora: 4,
+          codigo_equipo: 'L1-PC04',
+          estado_actual: 'EN_MANTENIMIENTO',
+          maquina_docente: false,
+          horas_uso_acumuladas: 40,
+          perifericos: [],
+        },
+      ]);
+
+      const res = await service.obtenerEstadoSala(1);
+      expect(res.kpis.total_puestos).toBe(4);
+      expect(res.kpis.mantenimiento).toBe(2);
+      expect(res.kpis.porcentaje_ocupacion).toBe(50);
+      expect(res.kpis.saturada).toBe(false);
+    });
+
+    it('no debe marcar saturación alta si todos los equipos operativos están EN_CLASE o todos EN_MANTENIMIENTO', async () => {
+      mockSalaRepo.findOne.mockResolvedValue({
+        id_sala: 1,
+        codigo_sala: 'LAB-01',
+        nombre: 'Laboratorio de Finanzas',
+        filas_cuadricula: 6,
+        columnas_cuadricula: 8,
+      });
+
+      mockComputadoraRepo.find.mockResolvedValue([
+        {
+          id_computadora: 1,
+          codigo_equipo: 'L1-PC01',
+          estado_actual: 'EN_CLASE',
+          maquina_docente: false,
+          horas_uso_acumuladas: 10,
+          perifericos: [],
+        },
+        {
+          id_computadora: 2,
+          codigo_equipo: 'L1-PC02',
+          estado_actual: 'EN_MANTENIMIENTO',
+          maquina_docente: false,
+          horas_uso_acumuladas: 20,
+          perifericos: [],
+        },
+      ]);
+
+      const resClase = await service.obtenerEstadoSala(1);
+      expect(resClase.kpis.saturada).toBe(false);
+
+      mockComputadoraRepo.find.mockResolvedValue([
+        {
+          id_computadora: 1,
+          codigo_equipo: 'L1-PC01',
+          estado_actual: 'EN_MANTENIMIENTO',
+          maquina_docente: false,
+          horas_uso_acumuladas: 10,
+          perifericos: [],
+        },
+      ]);
+
+      const resMant = await service.obtenerEstadoSala(1);
+      expect(resMant.kpis.porcentaje_ocupacion).toBe(0);
+      expect(resMant.kpis.saturada).toBe(false);
+    });
   });
 
   describe('asignarEquipo (CU13: Asignar Equipo)', () => {

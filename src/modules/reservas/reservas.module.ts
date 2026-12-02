@@ -4,6 +4,7 @@ import { ReservaSala } from './entities/reserva-sala.entity';
 import { Docente } from '../catalogos/entities/docente.entity';
 import { Materia } from '../catalogos/entities/materia.entity';
 import { LaboratorioSala } from '../infraestructura/entities/laboratorio-sala.entity';
+import { Computadora } from '../infraestructura/entities/computadora.entity';
 import { Usuario } from '../usuarios/entities/usuario.entity';
 import { ReservasService } from './services/reservas.service';
 import { AlgoritmoDisponibilidadService } from './services/algoritmo-disponibilidad.service';
@@ -18,6 +19,7 @@ import { AuditoriaModule } from '../auditoria/auditoria.module';
       Docente,
       Materia,
       LaboratorioSala,
+      Computadora,
       Usuario,
     ]),
     AuditoriaModule,

@@ -42,7 +42,7 @@ export class ComputadorasService {
     }
 
     const computadoras = await this.computadoraRepo.find({
-      where: { id_sala: idSala },
+      where: { id_sala: idSala, activo: true },
       relations: {
         perifericos: {
           tipo: true,
@@ -281,7 +281,38 @@ export class ComputadorasService {
         ? dto.posicion_columna
         : pc.posicion_columna;
 
+    const cambiaPosicion =
+      Number(nuevaFila) !== Number(pc.posicion_fila) ||
+      Number(nuevaCol) !== Number(pc.posicion_columna);
+
+    if (
+      cambiaPosicion &&
+      (pc.estado_actual === 'OCUPADA' || pc.estado_actual === 'OCUPADO')
+    ) {
+      throw new BadRequestException(
+        `No se puede reubicar el equipo "${pc.codigo_equipo}" mientras está en estado OCUPADA.`,
+      );
+    }
+
     if (dto.posicion_fila !== undefined || dto.posicion_columna !== undefined) {
+      if (cambiaPosicion) {
+        // Liberar cualquier estación inactiva previa que ocupe la celda destino
+        const inactivaEnDestino = await this.computadoraRepo.findOne({
+          where: {
+            id_sala: pc.id_sala,
+            posicion_fila: nuevaFila,
+            posicion_columna: nuevaCol,
+            activo: false,
+          },
+        });
+        if (inactivaEnDestino) {
+          const offset = -(100000 + Number(inactivaEnDestino.id_computadora));
+          inactivaEnDestino.posicion_fila = offset;
+          inactivaEnDestino.posicion_columna = offset;
+          await this.computadoraRepo.save(inactivaEnDestino);
+        }
+      }
+
       if (
         nuevaFila < 1 ||
         nuevaFila > pc.sala.filas_cuadricula ||
@@ -447,12 +478,56 @@ export class ComputadorasService {
       celdasOcupadas.add(key);
     }
 
+    // Validar que no se intente mover un equipo OCUPADA y obtener inactivos para liberar celdas
+    const todasEnSala = await this.computadoraRepo.find({
+      where: { id_sala: idSala },
+    });
+    const mapaActual = new Map(
+      todasEnSala.map((c) => [Number(c.id_computadora), c]),
+    );
+
+    for (const p of posiciones) {
+      const actual = mapaActual.get(Number(p.id_computadora));
+      if (!actual) continue;
+      const cambioCoords =
+        Number(actual.posicion_fila) !== Number(p.posicion_fila) ||
+        Number(actual.posicion_columna) !== Number(p.posicion_columna);
+      if (
+        cambioCoords &&
+        (actual.estado_actual === 'OCUPADA' ||
+          actual.estado_actual === 'OCUPADO')
+      ) {
+        throw new BadRequestException(
+          `No se puede mover el equipo "${actual.codigo_equipo}" porque se encuentra en estado OCUPADA.`,
+        );
+      }
+    }
+
+    const inactivasConPosPositiva = todasEnSala.filter(
+      (c) =>
+        !c.activo &&
+        (Number(c.posicion_fila) > 0 || Number(c.posicion_columna) > 0),
+    );
+
     // Actualizar en transacción
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
+      // Fase 0: Despejar coordenadas positivas de equipos inactivos para evitar violar uq_sala_posicion
+      for (const inactiva of inactivasConPosPositiva) {
+        const offset = -(100000 + Number(inactiva.id_computadora));
+        await queryRunner.manager.update(
+          Computadora,
+          { id_computadora: inactiva.id_computadora, id_sala: idSala },
+          {
+            posicion_fila: offset,
+            posicion_columna: offset,
+          },
+        );
+      }
+
       // Fase 1: Asignar coordenadas temporales negativas para evitar violaciones de clave única durante reubicaciones
       for (let i = 0; i < posiciones.length; i++) {
         const p = posiciones[i];
@@ -524,6 +599,11 @@ export class ComputadorasService {
 
     const valoresAnteriores = { ...pc };
     pc.activo = !pc.activo;
+    if (!pc.activo) {
+      const offset = -(100000 + Number(pc.id_computadora));
+      pc.posicion_fila = offset;
+      pc.posicion_columna = offset;
+    }
     const guardada = await this.computadoraRepo.save(pc);
 
     if (!guardada.activo) {

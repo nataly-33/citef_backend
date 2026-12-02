@@ -149,10 +149,12 @@ describe('ComputadorasService (CU10: Configuración de Salas y Cuadrícula)', ()
     expect(mockDataSource.createQueryRunner).toHaveBeenCalled();
   });
 
-  it('debe devolver los periféricos a bodega al desactivar una computadora', async () => {
+  it('debe devolver los periféricos a bodega y liberar celda al desactivar una computadora', async () => {
     mockComputadoraRepo.findOne.mockResolvedValue({
       id_computadora: 7,
       codigo_equipo: 'LAB1-PC07',
+      posicion_fila: 2,
+      posicion_columna: 4,
       activo: true,
     });
 
@@ -161,6 +163,96 @@ describe('ComputadorasService (CU10: Configuración de Salas y Cuadrícula)', ()
     expect(mockPerifericoRepo.update).toHaveBeenCalledWith(
       { id_computadora: 7 },
       { id_computadora: null },
+    );
+    expect(mockComputadoraRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        activo: false,
+        posicion_fila: -100007,
+        posicion_columna: -100007,
+      }),
+    );
+  });
+
+  it('debe rechazar reubicación si el equipo está OCUPADA al actualizar', async () => {
+    mockComputadoraRepo.findOne.mockResolvedValue({
+      id_computadora: 10,
+      id_sala: 1,
+      codigo_equipo: 'LAB1-PC10',
+      posicion_fila: 1,
+      posicion_columna: 1,
+      estado_actual: 'OCUPADA',
+      sala: { filas_cuadricula: 6, columnas_cuadricula: 8 },
+    });
+
+    await expect(
+      service.actualizar(10, { posicion_fila: 2, posicion_columna: 3 }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('debe rechazar mover un equipo OCUPADA en guardarPosicionesMasivas', async () => {
+    mockSalaRepo.findOne.mockResolvedValue({
+      id_sala: 1,
+      codigo_sala: 'LAB-01',
+      filas_cuadricula: 6,
+      columnas_cuadricula: 8,
+    });
+    mockComputadoraRepo.find.mockResolvedValue([
+      {
+        id_computadora: 1,
+        codigo_equipo: 'L1-PC01',
+        posicion_fila: 1,
+        posicion_columna: 1,
+        estado_actual: 'OCUPADA',
+        activo: true,
+      },
+    ]);
+
+    await expect(
+      service.guardarPosicionesMasivas(1, {
+        posiciones: [
+          { id_computadora: 1, posicion_fila: 2, posicion_columna: 2 },
+        ],
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('debe despejar coordenadas de equipos inactivos en guardarPosicionesMasivas', async () => {
+    mockSalaRepo.findOne.mockResolvedValue({
+      id_sala: 1,
+      codigo_sala: 'LAB-01',
+      filas_cuadricula: 6,
+      columnas_cuadricula: 8,
+    });
+    mockComputadoraRepo.find.mockResolvedValue([
+      {
+        id_computadora: 1,
+        codigo_equipo: 'L1-PC01',
+        posicion_fila: 1,
+        posicion_columna: 1,
+        estado_actual: 'DISPONIBLE',
+        activo: true,
+      },
+      {
+        id_computadora: 99,
+        codigo_equipo: 'L1-OLD',
+        posicion_fila: 1,
+        posicion_columna: 2,
+        estado_actual: 'DISPONIBLE',
+        activo: false,
+      },
+    ]);
+
+    await service.guardarPosicionesMasivas(1, {
+      posiciones: [
+        { id_computadora: 1, posicion_fila: 1, posicion_columna: 2 },
+      ],
+    });
+
+    const qr = mockDataSource.createQueryRunner.mock.results[0].value;
+    expect(qr.manager.update).toHaveBeenCalledWith(
+      expect.anything(),
+      { id_computadora: 99, id_sala: 1 },
+      { posicion_fila: -100099, posicion_columna: -100099 },
     );
   });
 });
