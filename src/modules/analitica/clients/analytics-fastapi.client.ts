@@ -6,6 +6,10 @@ import { SimularColasDto } from '../dto/simular-colas.dto';
 export interface PrediccionDemandaResultado {
   fallback_local: boolean;
   id_sala: number;
+  sala_id?: number;
+  sala_nombre?: string;
+  codigo_sala?: string;
+  aforo_total?: number;
   fecha: string;
   capacidad_sala: number;
   es_semana_examenes: boolean;
@@ -59,7 +63,7 @@ export class AnalyticsFastApiClient {
    * Verifica la conectividad con el microservicio FastAPI
    */
   async checkHealth(): Promise<{ online: boolean; url: string; detalle?: any }> {
-    const healthUrl = `${this.fastApiBaseUrl.replace(/\/api\/v1\/ml$/, '')}/health`;
+    const healthUrl = `${this.fastApiBaseUrl.replace(/\/$/, '')}/health`;
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 1800);
@@ -101,10 +105,7 @@ export class AnalyticsFastApiClient {
 
       if (res.ok) {
         const data = await res.json();
-        return {
-          ...data,
-          fallback_local: false,
-        };
+        return this.normalizarPrediccionFastApi(data, dto);
       }
       this.logger.warn(
         `FastAPI respondió status ${res.status}. Conmutando a fallback autónomo local.`,
@@ -140,10 +141,7 @@ export class AnalyticsFastApiClient {
 
       if (res.ok) {
         const data = await res.json();
-        return {
-          ...data,
-          fallback_local: false,
-        };
+        return this.normalizarColasFastApi(data, dto);
       }
       this.logger.warn(
         `FastAPI respondió status ${res.status}. Conmutando a simulación local Erlang-C.`,
@@ -399,6 +397,141 @@ export class AnalyticsFastApiClient {
       nivel_riesgo_saturacion: riesgo,
       curva_horaria: curvaHoraria,
       recomendaciones_operativas: recomendaciones,
+    };
+  }
+
+  /**
+   * Normaliza la respuesta de FastAPI /predecir-demanda al contrato uniforme PrediccionDemandaResultado
+   */
+  private normalizarPrediccionFastApi(
+    data: any,
+    dto: ConsultarPrediccionDto,
+  ): PrediccionDemandaResultado {
+    const proyecciones: any[] = Array.isArray(data?.proyecciones)
+      ? data.proyecciones
+      : [];
+    const capacidad = Number(
+      dto.capacidad_sala || proyecciones[0]?.aforo_maximo || 24,
+    );
+
+    const curvaHoraria = proyecciones.map((p) => {
+      const horaNum = Number(p.hora ?? 0);
+      const pct = Number(p.porcentaje_saturacion ?? 0);
+      let estado: 'DISPONIBLE' | 'OCUPACION_MODERADA' | 'SATURADO' =
+        'DISPONIBLE';
+      if (pct >= 85) estado = 'SATURADO';
+      else if (pct >= 50) estado = 'OCUPACION_MODERADA';
+
+      return {
+        hora: horaNum,
+        franja:
+          p.hora_formato ||
+          `${String(horaNum).padStart(2, '0')}:00 - ${String(horaNum + 1).padStart(2, '0')}:00`,
+        demanda_estimada: Number(p.demanda_esperada ?? 0),
+        ocupacion_porcentaje: pct,
+        estado,
+      };
+    });
+
+    const suma = curvaHoraria.reduce(
+      (acc, item) => acc + item.demanda_estimada,
+      0,
+    );
+    const promedio =
+      curvaHoraria.length > 0
+        ? Number((suma / curvaHoraria.length).toFixed(1))
+        : Number(data?.demanda_pico ?? 0);
+    const satMax = Number(data?.saturacion_maxima_porcentaje ?? 0);
+
+    let riesgo: 'OPTIMO' | 'MEDIO' | 'ALTO' | 'CRITICO' = 'OPTIMO';
+    if (satMax >= 95) riesgo = 'CRITICO';
+    else if (satMax >= 80) riesgo = 'ALTO';
+    else if (satMax >= 60) riesgo = 'MEDIO';
+
+    const recomendacion =
+      typeof data?.recomendacion === 'string' && data.recomendacion.trim()
+        ? data.recomendacion
+        : 'Operación proyectada dentro de parámetros estándar.';
+
+    return {
+      ...data,
+      fallback_local: false,
+      id_sala: Number(data?.id_sala ?? dto.id_sala),
+      fecha: data?.fecha || dto.fecha || new Date().toISOString().split('T')[0],
+      capacidad_sala: capacidad,
+      es_semana_examenes: !!dto.es_semana_examenes,
+      demanda_promedio_estudiantes: promedio,
+      pico_maximo_estudiantes: Number(data?.demanda_pico ?? 0),
+      hora_pico_maximo: Number(data?.hora_pico ?? 10),
+      tasa_ocupacion_proyectada: satMax,
+      nivel_riesgo_saturacion: riesgo,
+      curva_horaria: curvaHoraria,
+      recomendaciones_operativas: [recomendacion],
+    };
+  }
+
+  /**
+   * Normaliza la respuesta de FastAPI /simular-colas al contrato uniforme SimulacionColasResultado
+   */
+  private normalizarColasFastApi(
+    data: any,
+    dto: SimularColasDto,
+  ): SimulacionColasResultado {
+    const lambda = Number(data?.lambda_llegadas ?? data?.lambda ?? dto.lambda_llegadas);
+    const mu = Number(data?.mu ?? dto.mu_servicio);
+    const c = Number(data?.c ?? dto.c_servidores);
+    const rho = Number(data?.factor_utilizacion_rho ?? lambda / (c * mu));
+    const saturado = rho >= 1.0 || data?.estado_sistema === 'SATURADO';
+
+    let nivel: 'OPTIMO' | 'ESTABLE' | 'ALTO' | 'SATURADO' = 'OPTIMO';
+    if (saturado) nivel = 'SATURADO';
+    else if (rho >= 0.85) nivel = 'ALTO';
+    else if (rho >= 0.65) nivel = 'ESTABLE';
+
+    return {
+      ...data,
+      fallback_local: false,
+      lambda_llegadas: lambda,
+      mu_servicio: mu,
+      c_servidores: c,
+      factor_utilizacion_rho: Number(rho.toFixed(4)),
+      porcentaje_utilizacion: Number((rho * 100).toFixed(1)),
+      p0_sistema_vacio: Number(data?.prob_sistema_vacio_p0 ?? 0),
+      prob_espera_erlang_c: Number(data?.prob_espera_erlang_c ?? 0),
+      lq_estudiantes_en_cola:
+        data?.longitud_cola_estudiantes !== null &&
+        data?.longitud_cola_estudiantes !== undefined
+          ? Number(data.longitud_cola_estudiantes)
+          : Number((lambda * 2.5).toFixed(1)),
+      wq_minutos_espera_cola:
+        data?.tiempo_espera_cola_minutos !== null &&
+        data?.tiempo_espera_cola_minutos !== undefined
+          ? Number(data.tiempo_espera_cola_minutos)
+          : 120.0,
+      w_minutos_tiempo_total:
+        data?.tiempo_total_sistema_minutos !== null &&
+        data?.tiempo_total_sistema_minutos !== undefined
+          ? Number(data.tiempo_total_sistema_minutos)
+          : Number((120.0 + (1 / mu) * 60).toFixed(1)),
+      l_estudiantes_en_sistema:
+        data?.numero_medio_sistema_l !== null &&
+        data?.numero_medio_sistema_l !== undefined
+          ? Number(data.numero_medio_sistema_l)
+          : Number((lambda * 2.5 + c).toFixed(1)),
+      prob_espera_exceda_tolerancia:
+        data?.prob_esperar_mas_de_tolerancia !== null &&
+        data?.prob_esperar_mas_de_tolerancia !== undefined
+          ? Number(data.prob_esperar_mas_de_tolerancia)
+          : undefined,
+      nivel_saturacion: nivel,
+      sistema_estable: !saturado,
+      servidores_minimos_recomendados:
+        data?.c_optimo_recomendado !== undefined
+          ? Number(data.c_optimo_recomendado)
+          : undefined,
+      recomendacion:
+        data?.recomendacion_puestos ||
+        'Simulación analítica completada mediante Erlang-C.',
     };
   }
 }

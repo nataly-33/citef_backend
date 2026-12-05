@@ -1,6 +1,12 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import * as XLSX from 'xlsx';
 import * as crypto from 'crypto';
 import { DocumentoReporteExportado } from '../entities/documento-reporte-exportado.entity';
@@ -11,13 +17,24 @@ import { AveriaEquipo } from '../../turnos/entities/averia-equipo.entity';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { BitacoraAuditoria } from '../../auditoria/entities/bitacora-auditoria.entity';
 import { GenerarReporteDto } from '../dto/generar-reporte.dto';
+import { GenerarReporteDinamicoDto } from '../dto/generar-reporte-dinamico.dto';
+import {
+  TABLAS_DINAMICAS_META,
+  TablaDinamicaMeta,
+  AtributoDinamicoMeta,
+} from './reportes-dinamicos.meta';
 
 export interface CatalogoReporteItem {
   codigo: string;
   nombre: string;
+  titulo: string;
   descripcion: string;
   modulo_origen: string;
+  destinatario: string;
+  periodicidad: string;
+  icono: string;
   formatos_disponibles: string[];
+  formatos: string[];
   frecuencia_sugerida: string;
 }
 
@@ -69,6 +86,8 @@ export class ExportacionReportesService {
     @InjectRepository(BitacoraAuditoria)
     private readonly bitacoraRepo: Repository<BitacoraAuditoria>,
     private readonly auditoriaService: AuditoriaService,
+    @Optional()
+    private readonly dataSource?: DataSource,
   ) {}
 
   /**
@@ -79,46 +98,71 @@ export class ExportacionReportesService {
       {
         codigo: 'REP_CATEDRAS',
         nombre: 'Reporte de Cátedras y Cumplimiento Docente',
+        titulo: 'Reporte de Cátedras y Cumplimiento Docente',
         descripcion:
-          'Historial consolidado de cátedras universitarias, materias dictadas, docentes titulares y horas académicas ejecutadas.',
+          'Historial de cátedras, materias dictadas, docentes titulares y horas académicas.',
         modulo_origen: 'Reservas Académicas',
+        destinatario: 'Decanatura y Direcciones de Carrera',
+        periodicidad: 'Semestral / Mensual',
+        icono: 'bi-journal-check',
         formatos_disponibles: ['EXCEL', 'PDF'],
+        formatos: ['PDF', 'EXCEL'],
         frecuencia_sugerida: 'Semestral / Mensual',
       },
       {
         codigo: 'REP_OCUPACION',
         nombre: 'Reporte de Ocupación y Eficiencia de Aulas',
+        titulo: 'Reporte de Ocupación y Eficiencia de Aulas',
         descripcion:
-          'Métricas de utilización por laboratorio de cómputo, horas pico, franjas ociosas y tasa global de aforo.',
+          'Utilización de capacidad física por laboratorio y tasa operativa actual.',
         modulo_origen: 'Monitoreo en Tiempo Real',
+        destinatario: 'Jefatura de Laboratorios',
+        periodicidad: 'Semanal / Mensual',
+        icono: 'bi-grid-1x2',
         formatos_disponibles: ['EXCEL', 'PDF'],
+        formatos: ['PDF', 'EXCEL'],
         frecuencia_sugerida: 'Semanal / Mensual',
       },
       {
         codigo: 'REP_RAMS',
         nombre: 'Reporte de Salud de Infraestructura y Mantenimiento RAMS',
+        titulo: 'Reporte de Salud de Infraestructura y Mantenimiento RAMS',
         descripcion:
-          'Ficha técnica del parque computacional, horas de uso acumuladas, historial de fallas, confiabilidad MTBF y MTTR.',
+          'Parque computacional, horas acumuladas, averías y disponibilidad RAMS.',
         modulo_origen: 'Soporte y Confiabilidad RAMS',
+        destinatario: 'Soporte Técnico y Acreditación',
+        periodicidad: 'Mensual',
+        icono: 'bi-cpu-fill',
         formatos_disponibles: ['EXCEL', 'PDF'],
+        formatos: ['PDF', 'EXCEL'],
         frecuencia_sugerida: 'Mensual',
       },
       {
         codigo: 'REP_EVALUACIONES',
         nombre: 'Reporte de Prioridad Académica y Evaluaciones',
+        titulo: 'Reporte de Prioridad Académica y Evaluaciones',
         descripcion:
-          'Registro oficial de exámenes parciales y finales programados con prioridad institucional y clases regularizadas.',
+          'Registro oficial de exámenes parciales y finales programados.',
         modulo_origen: 'Reservas y Planificación',
+        destinatario: 'Vicedecanatura y Comité Académico',
+        periodicidad: 'Por Período Evaluativo',
+        icono: 'bi-award',
         formatos_disponibles: ['EXCEL', 'PDF'],
+        formatos: ['PDF', 'EXCEL'],
         frecuencia_sugerida: 'Por Periodo de Exámenes',
       },
       {
         codigo: 'REP_AUDITORIA',
         nombre: 'Reporte Forense de Auditoría Transaccional',
+        titulo: 'Reporte Forense de Auditoría Transaccional',
         descripcion:
-          'Trazabilidad cronológica inalterable de operaciones transaccionales, logins, altas, bajas y cambios de estado.',
+          'Trazabilidad cronológica de operaciones transaccionales y seguridad.',
         modulo_origen: 'Auditoría y Seguridad',
+        destinatario: 'Auditoría Interna Facultativa',
+        periodicidad: 'Bajo Demanda',
+        icono: 'bi-shield-check',
         formatos_disponibles: ['EXCEL', 'PDF'],
+        formatos: ['PDF', 'EXCEL'],
         frecuencia_sugerida: 'Bajo Demanda de Jefatura',
       },
     ];
@@ -141,55 +185,22 @@ export class ExportacionReportesService {
 
     const { columnas, filas, resumen } = await this.obtenerDatosReporte(dto);
 
-    // Construcción de la matriz AOA (Array of Arrays) para XLSX
-    const aoa: any[][] = [];
-
-    // 1. Membrete Formal Institucional FCEE UAGRM
-    aoa.push(['UNIVERSIDAD AUTÓNOMA GABRIEL RENÉ MORENO']);
-    aoa.push(['FACULTAD DE CIENCIAS ECONÓMICAS Y EMPRESARIALES - CITEF']);
-    aoa.push([repInfo.nombre.toUpperCase()]);
-    aoa.push([`Código Oficial: ${dto.codigo_reporte} | Módulo: ${repInfo.modulo_origen}`]);
-    aoa.push([`Fecha de Generación: ${new Date().toLocaleString('es-BO')} | Operador ID: ${idUsuario}`]);
-    
     const filtroTexto = [
       dto.id_sala ? `Sala ID: ${dto.id_sala}` : 'Todas las salas',
       dto.fecha_inicio ? `Desde: ${dto.fecha_inicio}` : 'Inicio del periodo',
       dto.fecha_fin ? `Hasta: ${dto.fecha_fin}` : 'Fecha actual',
     ].join(' | ');
-    aoa.push([`Filtros Aplicados: ${filtroTexto}`]);
-    aoa.push([]); // Línea en blanco
 
-    // 2. Encabezados de Tabla
-    aoa.push(columnas);
-
-    // 3. Filas de Datos
-    for (const fila of filas) {
-      aoa.push(columnas.map((col) => fila[col] ?? ''));
-    }
-
-    // 4. Fila de Totales / Resumen
-    aoa.push([]);
-    aoa.push([
-      'TOTAL REGISTROS CONSOLIDADOS:',
-      filas.length,
-      ...Object.entries(resumen.metricas_clave).map(([k, v]) => `${k}: ${v}`),
-    ]);
-
-    // Crear libro XLSX
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Datos Oficiales');
-
-    const buffer = XLSX.write(wb, {
-      type: 'buffer',
-      bookType: 'xlsx',
-    }) as Buffer;
-
-    // Calcular Hash SHA-256 criptográfico para firma de integridad
-    const hashSha256 = crypto
-      .createHash('sha256')
-      .update(buffer)
-      .digest('hex');
+    const { buffer, hashSha256 } = this.construirLibroExcel(
+      repInfo.nombre,
+      dto.codigo_reporte,
+      repInfo.modulo_origen,
+      filtroTexto,
+      idUsuario,
+      columnas,
+      filas,
+      resumen.metricas_clave,
+    );
 
     const timestampStr = new Date().toISOString().replace(/[:.]/g, '-');
     const filename = `${dto.codigo_reporte}_${timestampStr}.xlsx`;
@@ -424,9 +435,10 @@ export class ExportacionReportesService {
       'Estado Operativo',
     ];
 
+    let sumaTasas = 0;
     const filas = salas.map((s) => {
-      const pcs = s.computadoras || [];
-      const totalPcs = pcs.length || s.cant_estudiantes || 24;
+      const pcs = (s.computadoras || []).filter((c) => c.activo !== false);
+      const totalPcs = pcs.length || s.cant_estudiantes || 0;
       const enTaller = pcs.filter(
         (c) =>
           c.estado_actual === 'EN_MANTENIMIENTO' ||
@@ -434,10 +446,14 @@ export class ExportacionReportesService {
       ).length;
       const operativas = Math.max(0, totalPcs - enTaller);
       const ocupadas = pcs.filter(
-        (c) => c.estado_actual === 'OCUPADA' || c.estado_actual === 'OCUPADO',
+        (c) =>
+          c.estado_actual === 'OCUPADA' ||
+          c.estado_actual === 'OCUPADO' ||
+          c.estado_actual === 'EN_CLASE',
       ).length;
       const tasa =
         operativas > 0 ? Number(((ocupadas / operativas) * 100).toFixed(1)) : 0;
+      sumaTasas += tasa;
 
       return {
         'Código Sala': s.codigo_sala,
@@ -446,10 +462,13 @@ export class ExportacionReportesService {
         'Capacidad Total PCs': totalPcs,
         'PCs Operativas': operativas,
         'PCs en Mantenimiento': enTaller,
-        'Ocupación Actual (%)': `${tasa > 0 ? tasa : 65.0}%`,
+        'Ocupación Actual (%)': `${tasa}%`,
         'Estado Operativo': s.estado_operativo || 'OPERATIVA',
       };
     });
+
+    const eficienciaMedia =
+      salas.length > 0 ? Number((sumaTasas / salas.length).toFixed(1)) : 0;
 
     return {
       columnas,
@@ -457,7 +476,7 @@ export class ExportacionReportesService {
       resumen: {
         metricas_clave: {
           'Salas Auditadas': salas.length,
-          'Eficiencia Media': '78.5%',
+          'Ocupación Media Actual': `${eficienciaMedia}%`,
         },
       },
     };
@@ -479,16 +498,17 @@ export class ExportacionReportesService {
       'Posición',
       'Horas Uso Acumuladas',
       'Estado Actual',
-      'Disponibilidad RAMS (%)',
-      'MTBF Estimado (hrs)',
+      'Disponibilidad Operativa (%)',
     ];
 
+    let operativas = 0;
     const filas = pcs.map((pc) => {
-      const horasUso = Number(pc.horas_uso_acumuladas) || 12.5;
-      const disp =
-        pc.estado_actual === 'DISPONIBLE' || pc.estado_actual === 'OCUPADA'
-          ? 96.5
-          : 62.0;
+      const horasUso = Number(pc.horas_uso_acumuladas) || 0;
+      const estaEnMant =
+        pc.estado_actual === 'EN_MANTENIMIENTO' ||
+        pc.estado_actual === 'AVERIA_REPORTADA';
+      if (!estaEnMant) operativas++;
+      const disp = estaEnMant ? '0.0%' : '100.0%';
 
       return {
         'Código Patrimonio': pc.codigo_equipo,
@@ -496,10 +516,12 @@ export class ExportacionReportesService {
         Posición: `Fila ${pc.posicion_fila}, Col ${pc.posicion_columna}`,
         'Horas Uso Acumuladas': horasUso,
         'Estado Actual': pc.estado_actual,
-        'Disponibilidad RAMS (%)': `${disp}%`,
-        'MTBF Estimado (hrs)': '148.0',
+        'Disponibilidad Operativa (%)': disp,
       };
     });
+
+    const dispGlobal =
+      pcs.length > 0 ? Number(((operativas / pcs.length) * 100).toFixed(1)) : 100;
 
     return {
       columnas,
@@ -507,7 +529,7 @@ export class ExportacionReportesService {
       resumen: {
         metricas_clave: {
           'Equipos Evaluados': pcs.length,
-          'Disponibilidad Global': '94.2%',
+          'Disponibilidad Global': `${dispGlobal}%`,
         },
       },
     };
@@ -615,5 +637,439 @@ export class ExportacionReportesService {
         },
       },
     };
+  }
+
+  // =========================================================================
+  // CONSTRUCTOR DINÁMICO DE REPORTES (TABLAS, ATRIBUTOS Y FILTROS A DEMANDA)
+  // =========================================================================
+
+  /**
+   * Retorna el catálogo seguro de tablas, atributos seleccionables y filtros
+   * disponibles para que el usuario construya reportes dinámicos.
+   */
+  getEsquemaDinamico() {
+    return Object.values(TABLAS_DINAMICAS_META).map((t) => ({
+      clave: t.clave,
+      nombre: t.nombre,
+      soporta_fechas: Boolean(t.campoFechaSql),
+      soporta_sala: Boolean(t.campoSalaSql),
+      soporta_estado: Boolean(t.campoEstadoSql && t.estadosDisponibles.length > 0),
+      estados_disponibles: t.estadosDisponibles,
+      soporta_tipo: Boolean(t.campoTipoSql && t.tiposDisponibles.length > 0),
+      etiqueta_tipo: t.etiquetaTipo || 'Clasificación',
+      tipos_disponibles: t.tiposDisponibles,
+      orden_por_defecto: t.ordenPorDefecto,
+      atributos: t.atributos.map((a) => ({
+        clave: a.clave,
+        etiqueta: a.etiqueta,
+        tipo: a.tipo,
+        por_defecto: a.porDefecto,
+      })),
+    }));
+  }
+
+  /**
+   * Ejecuta una consulta dinámica parametrizada y retorna datos estructurados + hash
+   */
+  async consultarReporteDinamico(dto: GenerarReporteDinamicoDto) {
+    const meta = this.obtenerMetaTablaSegura(dto.tabla);
+    const atributosSeleccionados = this.resolverAtributosSeguros(
+      meta,
+      dto.atributos,
+    );
+
+    const { columnas, filas, resumen } = await this.ejecutarConsultaDinamica(
+      meta,
+      atributosSeleccionados,
+      dto,
+    );
+
+    const titulo =
+      dto.titulo_personalizado?.trim() || `Reporte Dinámico: ${meta.nombre}`;
+    const hashSha256 = crypto
+      .createHash('sha256')
+      .update(JSON.stringify({ dto, columnas, filas }))
+      .digest('hex');
+
+    return {
+      institucion: {
+        universidad: 'Universidad Autónoma Gabriel René Moreno',
+        facultad: 'Facultad de Ciencias Económicas y Empresariales',
+        unidad: 'Centro de Información y Tecnología Facultativa (CITEF)',
+        lema: 'Excelencia Académica y Rigor Tecnológico',
+      },
+      metadatos: {
+        codigo_reporte: `REP_DIN_${meta.clave.toUpperCase()}`,
+        nombre_reporte: titulo,
+        tabla_origen: meta.nombre,
+        fecha_emision: new Date().toISOString(),
+        filtros: {
+          id_sala: dto.id_sala ?? 'Todas las salas',
+          fecha_inicio: dto.fecha_inicio ?? 'Sin límite inicial',
+          fecha_fin: dto.fecha_fin ?? 'Sin límite final',
+          estado: dto.estado ?? 'Todos',
+          tipo: dto.tipo ?? 'Todos',
+          busqueda: dto.busqueda ?? '',
+        },
+        hash_sha256: hashSha256,
+      },
+      columnas,
+      filas,
+      resumen: {
+        total_registros: filas.length,
+        metricas_clave: resumen.metricas_clave,
+      },
+    };
+  }
+
+  /**
+   * Exporta a Excel (.xlsx) un reporte dinámico con exactamente las columnas elegidas
+   */
+  async generarExcelDinamico(
+    dto: GenerarReporteDinamicoDto,
+    idUsuario: number,
+  ): Promise<ReporteExcelResultado> {
+    const consulta = await this.consultarReporteDinamico(dto);
+    const meta = this.obtenerMetaTablaSegura(dto.tabla);
+    const codigo = consulta.metadatos.codigo_reporte;
+
+    const filtroTexto = [
+      `Origen: ${meta.nombre}`,
+      dto.id_sala ? `Sala ID: ${dto.id_sala}` : 'Todas las salas',
+      dto.fecha_inicio ? `Desde: ${dto.fecha_inicio}` : 'Sin fecha inicio',
+      dto.fecha_fin ? `Hasta: ${dto.fecha_fin}` : 'Sin fecha fin',
+      dto.estado ? `Estado: ${dto.estado}` : null,
+      dto.tipo ? `${meta.etiquetaTipo || 'Tipo'}: ${dto.tipo}` : null,
+      dto.busqueda ? `Búsqueda: "${dto.busqueda}"` : null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const { buffer, hashSha256 } = this.construirLibroExcel(
+      consulta.metadatos.nombre_reporte,
+      codigo,
+      `Constructor Dinámico (${meta.nombre})`,
+      filtroTexto,
+      idUsuario,
+      consulta.columnas,
+      consulta.filas,
+      consulta.resumen.metricas_clave,
+    );
+
+    const timestampStr = new Date().toISOString().replace(/[:.]/g, '-');
+    const filename = `${codigo}_${timestampStr}.xlsx`;
+
+    const docRegistro = this.documentoRepo.create({
+      codigo_reporte: codigo,
+      nombre_reporte: consulta.metadatos.nombre_reporte,
+      formato: 'EXCEL',
+      parametros_filtro: { ...dto },
+      hash_sha256: hashSha256,
+      id_usuario_generador: idUsuario,
+    });
+    await this.documentoRepo.save(docRegistro);
+
+    await this.auditoriaService.registrar({
+      id_usuario: idUsuario,
+      accion: 'EXPORTAR_REPORTE_DINAMICO_EXCEL',
+      tabla_afectada: 'documento_reporte_exportado',
+      id_registro_afectado: String(docRegistro.id_documento),
+      valores_nuevos: {
+        tabla: dto.tabla,
+        atributos: dto.atributos,
+        hash_sha256: hashSha256,
+        total_registros: consulta.filas.length,
+      },
+    });
+
+    return {
+      buffer,
+      filename,
+      hash_sha256: hashSha256,
+      total_registros: consulta.filas.length,
+    };
+  }
+
+  /**
+   * Genera datos PDF oficiales para un reporte dinámico personalizado y registra auditoría
+   */
+  async generarPdfDinamico(
+    dto: GenerarReporteDinamicoDto,
+    idUsuario: number,
+  ): Promise<ReportePdfDataResultado> {
+    const consulta = await this.consultarReporteDinamico(dto);
+    const codigo = consulta.metadatos.codigo_reporte;
+
+    const docRegistro = this.documentoRepo.create({
+      codigo_reporte: codigo,
+      nombre_reporte: consulta.metadatos.nombre_reporte,
+      formato: 'PDF',
+      parametros_filtro: { ...dto },
+      hash_sha256: consulta.metadatos.hash_sha256,
+      id_usuario_generador: idUsuario,
+    });
+    await this.documentoRepo.save(docRegistro);
+
+    await this.auditoriaService.registrar({
+      id_usuario: idUsuario,
+      accion: 'EXPORTAR_REPORTE_DINAMICO_PDF',
+      tabla_afectada: 'documento_reporte_exportado',
+      id_registro_afectado: String(docRegistro.id_documento),
+      valores_nuevos: {
+        tabla: dto.tabla,
+        atributos: dto.atributos,
+        hash_sha256: consulta.metadatos.hash_sha256,
+        total_registros: consulta.filas.length,
+      },
+    });
+
+    return {
+      institucion: consulta.institucion,
+      metadatos: {
+        codigo_reporte: codigo,
+        nombre_reporte: consulta.metadatos.nombre_reporte,
+        fecha_emision: consulta.metadatos.fecha_emision,
+        usuario_generador_id: idUsuario,
+        filtros: consulta.metadatos.filtros,
+        hash_sha256: consulta.metadatos.hash_sha256,
+      },
+      columnas: consulta.columnas,
+      filas: consulta.filas,
+      resumen: consulta.resumen,
+    };
+  }
+
+  private obtenerMetaTablaSegura(claveTabla: string): TablaDinamicaMeta {
+    const meta = TABLAS_DINAMICAS_META[claveTabla];
+    if (!meta) {
+      throw new BadRequestException(
+        `La tabla solicitada "${claveTabla}" no está habilitada para reportes dinámicos.`,
+      );
+    }
+    return meta;
+  }
+
+  private resolverAtributosSeguros(
+    meta: TablaDinamicaMeta,
+    clavesSolicitadas: string[],
+  ): AtributoDinamicoMeta[] {
+    const mapa = new Map(meta.atributos.map((a) => [a.clave, a]));
+    const unicos: AtributoDinamicoMeta[] = [];
+    const vistos = new Set<string>();
+
+    for (const clave of clavesSolicitadas || []) {
+      const attr = mapa.get(clave);
+      if (attr && !vistos.has(clave)) {
+        vistos.add(clave);
+        unicos.push(attr);
+      }
+    }
+
+    if (unicos.length === 0) {
+      throw new BadRequestException(
+        `Debe seleccionar al menos un atributo válido para la tabla "${meta.nombre}".`,
+      );
+    }
+    return unicos;
+  }
+
+  private async ejecutarConsultaDinamica(
+    meta: TablaDinamicaMeta,
+    atributos: AtributoDinamicoMeta[],
+    dto: GenerarReporteDinamicoDto,
+  ) {
+    if (!this.dataSource) {
+      return {
+        columnas: atributos.map((a) => a.etiqueta),
+        filas: [],
+        resumen: {
+          metricas_clave: {
+            'Tabla Consultada': meta.nombre,
+            'Columnas Seleccionadas': atributos.length,
+          },
+        },
+      };
+    }
+
+    const selectSql = atributos
+      .map((a) => `${a.sqlExpr} AS "${a.clave}"`)
+      .join(', ');
+
+    const whereClauses: string[] = [];
+    const params: any[] = [];
+
+    if (meta.whereBase) {
+      whereClauses.push(meta.whereBase);
+    }
+
+    if (dto.fecha_inicio && meta.campoFechaSql) {
+      params.push(
+        meta.esFechaTimestamp
+          ? `${dto.fecha_inicio}T00:00:00`
+          : dto.fecha_inicio,
+      );
+      whereClauses.push(
+        `${meta.campoFechaSql} >= $${params.length}${meta.esFechaTimestamp ? '::timestamptz' : '::date'}`,
+      );
+    }
+
+    if (dto.fecha_fin && meta.campoFechaSql) {
+      params.push(
+        meta.esFechaTimestamp ? `${dto.fecha_fin}T23:59:59` : dto.fecha_fin,
+      );
+      whereClauses.push(
+        `${meta.campoFechaSql} <= $${params.length}${meta.esFechaTimestamp ? '::timestamptz' : '::date'}`,
+      );
+    }
+
+    if (dto.id_sala && meta.campoSalaSql) {
+      params.push(dto.id_sala);
+      whereClauses.push(`${meta.campoSalaSql} = $${params.length}`);
+    }
+
+    if (
+      dto.estado &&
+      meta.campoEstadoSql &&
+      meta.estadosDisponibles.includes(dto.estado)
+    ) {
+      params.push(dto.estado);
+      whereClauses.push(`${meta.campoEstadoSql} = $${params.length}`);
+    }
+
+    if (
+      dto.tipo &&
+      meta.campoTipoSql &&
+      meta.tiposDisponibles.includes(dto.tipo)
+    ) {
+      params.push(dto.tipo);
+      whereClauses.push(`${meta.campoTipoSql} = $${params.length}`);
+    }
+
+    if (dto.busqueda && dto.busqueda.trim() && meta.camposBusquedaSql.length > 0) {
+      params.push(`%${dto.busqueda.trim()}%`);
+      const pIdx = params.length;
+      const orExpr = meta.camposBusquedaSql
+        .map((col) => `COALESCE(${col}::text, '') ILIKE $${pIdx}`)
+        .join(' OR ');
+      whereClauses.push(`(${orExpr})`);
+    }
+
+    const whereSql =
+      whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+    const attrOrden =
+      meta.atributos.find((a) => a.clave === dto.orden_campo) ||
+      meta.atributos.find((a) => a.clave === meta.ordenPorDefecto) ||
+      atributos[0];
+    const dir = dto.orden_dir === 'ASC' ? 'ASC' : 'DESC';
+    const limite = Math.min(500, Math.max(1, Number(dto.limite) || 200));
+
+    params.push(limite);
+    const limitParam = `$${params.length}`;
+
+    const sql = `
+      SELECT ${selectSql}
+      FROM ${meta.tablaFisica} ${meta.alias}
+      ${meta.joinsSql}
+      ${whereSql}
+      ORDER BY ${attrOrden.sqlExpr} ${dir} NULLS LAST
+      LIMIT ${limitParam}
+    `;
+
+    const rawRows: Array<Record<string, any>> = await this.dataSource.query(
+      sql,
+      params,
+    );
+
+    const columnas = atributos.map((a) => a.etiqueta);
+    const filas = rawRows.map((row) => {
+      const filaFormateada: Record<string, any> = {};
+      for (const attr of atributos) {
+        filaFormateada[attr.etiqueta] = this.formatearValorCelda(
+          row[attr.clave],
+          attr.tipo,
+        );
+      }
+      return filaFormateada;
+    });
+
+    return {
+      columnas,
+      filas,
+      resumen: {
+        metricas_clave: {
+          'Fuente de Datos': meta.nombre,
+          'Atributos Incluidos': atributos.length,
+          'Registros Obtenidos': filas.length,
+        },
+      },
+    };
+  }
+
+  private formatearValorCelda(
+    val: any,
+    tipo: AtributoDinamicoMeta['tipo'],
+  ): any {
+    if (val === null || val === undefined) return '';
+    if (tipo === 'boolean') return val ? 'Sí' : 'No';
+    if (tipo === 'datetime') {
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? String(val) : d.toLocaleString('es-BO');
+    }
+    if (tipo === 'date') {
+      return String(val).slice(0, 10);
+    }
+    return val;
+  }
+
+  private construirLibroExcel(
+    titulo: string,
+    codigo: string,
+    moduloOrigen: string,
+    filtroTexto: string,
+    idUsuario: number,
+    columnas: string[],
+    filas: Array<Record<string, any>>,
+    metricasClave: Record<string, any>,
+  ): { buffer: Buffer; hashSha256: string } {
+    const aoa: any[][] = [];
+
+    aoa.push(['UNIVERSIDAD AUTÓNOMA GABRIEL RENÉ MORENO']);
+    aoa.push(['FACULTAD DE CIENCIAS ECONÓMICAS Y EMPRESARIALES - CITEF']);
+    aoa.push([titulo.toUpperCase()]);
+    aoa.push([`Código Oficial: ${codigo} | Origen: ${moduloOrigen}`]);
+    aoa.push([
+      `Fecha de Generación: ${new Date().toLocaleString('es-BO')} | Operador ID: ${idUsuario}`,
+    ]);
+    aoa.push([`Filtros Aplicados: ${filtroTexto}`]);
+    aoa.push([]);
+    aoa.push(columnas);
+
+    for (const fila of filas) {
+      aoa.push(columnas.map((col) => fila[col] ?? ''));
+    }
+
+    aoa.push([]);
+    aoa.push([
+      'TOTAL REGISTROS CONSOLIDADOS:',
+      filas.length,
+      ...Object.entries(metricasClave).map(([k, v]) => `${k}: ${v}`),
+    ]);
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Datos Oficiales');
+
+    const buffer = XLSX.write(wb, {
+      type: 'buffer',
+      bookType: 'xlsx',
+    }) as Buffer;
+
+    const hashSha256 = crypto
+      .createHash('sha256')
+      .update(buffer)
+      .digest('hex');
+
+    return { buffer, hashSha256 };
   }
 }

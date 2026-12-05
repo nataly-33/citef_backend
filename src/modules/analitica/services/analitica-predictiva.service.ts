@@ -44,11 +44,14 @@ export class AnaliticaPredictivaService {
       throw new NotFoundException(`La sala con ID ${dto.id_sala} no existe`);
     }
 
-    // Si no se proveyó capacidad explícita, inferir de la sala física
+    // Si no se proveyó capacidad explícita, inferir de los puestos de estudiantes activos (o aforo de sala)
     if (!dto.capacidad_sala) {
+      const pcsEstudiantesActivas = (sala.computadoras || []).filter(
+        (c) => c.activo !== false && !c.maquina_docente,
+      ).length;
       dto.capacidad_sala =
-        sala.computadoras && sala.computadoras.length > 0
-          ? sala.computadoras.length
+        pcsEstudiantesActivas > 0
+          ? pcsEstudiantesActivas
           : sala.cant_estudiantes || 24;
     }
 
@@ -84,6 +87,10 @@ export class AnaliticaPredictivaService {
 
     return {
       ...resultado,
+      sala_id: sala.id_sala,
+      sala_nombre: sala.nombre,
+      codigo_sala: sala.codigo_sala,
+      aforo_total: dto.capacidad_sala,
       id_ejecucion: guardada.id_ejecucion,
       tiempo_respuesta_ms: tDuracionMs,
     };

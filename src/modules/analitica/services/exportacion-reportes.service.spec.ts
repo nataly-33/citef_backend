@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { ExportacionReportesService } from './exportacion-reportes.service';
 import { DocumentoReporteExportado } from '../entities/documento-reporte-exportado.entity';
 import { ReservaSala, TipoReserva } from '../../reservas/entities/reserva-sala.entity';
@@ -19,6 +20,7 @@ describe('ExportacionReportesService (CU27: Generación de Excel y PDF Oficial)'
   let mockAveriaRepo: any;
   let mockBitacoraRepo: any;
   let mockAuditoriaService: any;
+  let mockDataSource: any;
 
   beforeEach(async () => {
     mockDocRepo = {
@@ -129,6 +131,17 @@ describe('ExportacionReportesService (CU27: Generación de Excel y PDF Oficial)'
       registrar: jest.fn().mockResolvedValue({ id_auditoria: 1 }),
     };
 
+    mockDataSource = {
+      query: jest.fn().mockResolvedValue([
+        {
+          id_reserva: 10,
+          fecha_reserva: '2026-12-01',
+          sala: 'LAB-01 - Lab 1',
+          estado: 'APROBADA',
+        },
+      ]),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ExportacionReportesService,
@@ -159,6 +172,10 @@ describe('ExportacionReportesService (CU27: Generación de Excel y PDF Oficial)'
         {
           provide: AuditoriaService,
           useValue: mockAuditoriaService,
+        },
+        {
+          provide: DataSource,
+          useValue: mockDataSource,
         },
       ],
     }).compile();
@@ -283,6 +300,73 @@ describe('ExportacionReportesService (CU27: Generación de Excel y PDF Oficial)'
           accion: 'EXPORTAR_REPORTE_PDF',
         }),
       );
+    });
+  });
+
+  describe('Constructor Dinámico de Reportes', () => {
+    it('debe exponer el esquema de tablas y atributos seleccionables', () => {
+      const esquema = service.getEsquemaDinamico();
+      expect(esquema.length).toBeGreaterThanOrEqual(9);
+      const reservas = esquema.find((t) => t.clave === 'reservas');
+      expect(reservas).toBeDefined();
+      expect(reservas?.atributos.some((a) => a.clave === 'fecha_reserva')).toBe(
+        true,
+      );
+    });
+
+    it('debe ejecutar consulta dinámica parametrizada devolviendo solo las columnas elegidas', async () => {
+      const res = await service.consultarReporteDinamico({
+        tabla: 'reservas',
+        atributos: ['id_reserva', 'fecha_reserva', 'sala', 'estado'],
+        fecha_inicio: '2026-12-01',
+        fecha_fin: '2026-12-31',
+        id_sala: 1,
+        estado: 'APROBADA',
+      });
+
+      expect(mockDataSource.query).toHaveBeenCalled();
+      expect(res.columnas).toEqual([
+        'ID Reserva',
+        'Fecha Reserva',
+        'Laboratorio',
+        'Estado',
+      ]);
+      expect(res.filas).toHaveLength(1);
+      expect(res.filas[0]['Estado']).toBe('APROBADA');
+      expect(res.metadatos.hash_sha256).toHaveLength(64);
+    });
+
+    it('debe exportar a Excel y generar PDF para un reporte dinámico válido', async () => {
+      const excel = await service.generarExcelDinamico(
+        {
+          tabla: 'reservas',
+          atributos: ['id_reserva', 'estado'],
+          titulo_personalizado: 'Mis Reservas',
+        },
+        1,
+      );
+      expect(excel.buffer).toBeInstanceOf(Buffer);
+      expect(excel.filename).toContain('REP_DIN_RESERVAS');
+
+      const pdf = await service.generarPdfDinamico(
+        {
+          tabla: 'reservas',
+          atributos: ['id_reserva', 'estado'],
+          titulo_personalizado: 'Mis Reservas',
+        },
+        1,
+      );
+      expect(pdf.metadatos.nombre_reporte).toBe('Mis Reservas');
+      expect(mockDocRepo.save).toHaveBeenCalled();
+    });
+
+    it('debe rechazar tablas no permitidas con BadRequestException', async () => {
+      await expect(
+        service.consultarReporteDinamico({
+          tabla: 'tabla_inexistente',
+          atributos: ['id'],
+        }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

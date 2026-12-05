@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   IsDateString,
   IsIn,
@@ -8,6 +8,9 @@ import {
   IsOptional,
   IsString,
 } from 'class-validator';
+
+const emptyToUndefined = ({ value }: { value: unknown }) =>
+  value === '' || value === null || value === undefined ? undefined : value;
 
 export class GenerarReporteDto {
   @ApiProperty({
@@ -55,7 +58,11 @@ export class GenerarReporteDto {
     example: 1,
   })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }) =>
+    value === '' || value === null || value === undefined
+      ? undefined
+      : Number(value),
+  )
   @IsInt({ message: 'El ID de sala debe ser un número entero' })
   id_sala?: number;
 
@@ -64,6 +71,7 @@ export class GenerarReporteDto {
     example: '2026-03-01',
   })
   @IsOptional()
+  @Transform(emptyToUndefined)
   @IsDateString(
     {},
     { message: 'La fecha de inicio debe tener formato YYYY-MM-DD válido' },
@@ -75,6 +83,7 @@ export class GenerarReporteDto {
     example: '2026-03-31',
   })
   @IsOptional()
+  @Transform(emptyToUndefined)
   @IsDateString(
     {},
     { message: 'La fecha de fin debe tener formato YYYY-MM-DD válido' },

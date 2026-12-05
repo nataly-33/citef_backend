@@ -19,6 +19,7 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Permisos } from '../../auth/decorators/permisos.decorator';
 import { ExportacionReportesService } from '../services/exportacion-reportes.service';
 import { GenerarReporteDto } from '../dto/generar-reporte.dto';
+import { GenerarReporteDinamicoDto } from '../dto/generar-reporte-dinamico.dto';
 
 @ApiTags('CU27: Reportes Dinámicos y Exportación')
 @ApiBearerAuth('JWT-auth')
@@ -95,5 +96,68 @@ export class ReportesController {
   ) {
     const idUsuario = req.user?.id_usuario || req.user?.id || 1;
     return this.reportesService.generarDatosReportePdf(dto, idUsuario);
+  }
+
+  @Get('esquema-dinamico')
+  @Permisos('REPORTES_DINAMICOS', 'generar_reportes_oficiales')
+  @ApiOperation({
+    summary:
+      'CU27: Obtener catálogo de tablas, atributos seleccionables y filtros para reportes dinámicos',
+  })
+  getEsquemaDinamico() {
+    return this.reportesService.getEsquemaDinamico();
+  }
+
+  @Post('dinamico/consultar')
+  @Permisos('REPORTES_DINAMICOS', 'generar_reportes_oficiales')
+  @ApiOperation({
+    summary:
+      'CU27: Consultar reporte dinámico personalizado con selección de tabla, columnas y filtros',
+  })
+  consultarDinamico(@Body() dto: GenerarReporteDinamicoDto) {
+    return this.reportesService.consultarReporteDinamico(dto);
+  }
+
+  @Post('dinamico/excel')
+  @Permisos('REPORTES_DINAMICOS', 'generar_reportes_oficiales')
+  @ApiOperation({
+    summary:
+      'CU27: Exportar a Excel (.xlsx) un reporte dinámico con las columnas y filtros seleccionados',
+  })
+  async exportarExcelDinamico(
+    @Body() dto: GenerarReporteDinamicoDto,
+    @Req() req: any,
+    @Res() res: Response,
+  ) {
+    const idUsuario = req.user?.id_usuario || req.user?.id || 1;
+    const { buffer, filename, hash_sha256, total_registros } =
+      await this.reportesService.generarExcelDinamico(dto, idUsuario);
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${filename}"`,
+    );
+    res.setHeader('X-Hash-SHA256', hash_sha256);
+    res.setHeader('X-Total-Registros', String(total_registros));
+
+    return res.end(buffer);
+  }
+
+  @Post('dinamico/pdf-data')
+  @Permisos('REPORTES_DINAMICOS', 'generar_reportes_oficiales')
+  @ApiOperation({
+    summary:
+      'CU27: Generar datos oficiales PDF para un reporte dinámico personalizado',
+  })
+  async exportarPdfDinamico(
+    @Body() dto: GenerarReporteDinamicoDto,
+    @Req() req: any,
+  ) {
+    const idUsuario = req.user?.id_usuario || req.user?.id || 1;
+    return this.reportesService.generarPdfDinamico(dto, idUsuario);
   }
 }
